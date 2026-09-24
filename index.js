@@ -365,9 +365,80 @@ function normalizeSqlEndpoint(sqlEndpoint) {
     .replace(/,1433$/i, "");
 }
 
+function findBlockedSqlCommand(sql) {
+  const blockedCommands = new Set(["DROP", "DELETE", "UPDATE"]);
+  let index = 0;
+  let blockCommentDepth = 0;
+
+  while (index < sql.length) {
+    const current = sql[index];
+    const next = sql[index + 1];
+
+    if (blockCommentDepth > 0) {
+      if (current === "/" && next === "*") {
+        blockCommentDepth += 1;
+        index += 2;
+      } else if (current === "*" && next === "/") {
+        blockCommentDepth -= 1;
+        index += 2;
+      } else {
+        index += 1;
+      }
+      continue;
+    }
+
+    if (current === "-" && next === "-") {
+      index += 2;
+      while (index < sql.length && sql[index] !== "\n" && sql[index] !== "\r") index += 1;
+      continue;
+    }
+    if (current === "/" && next === "*") {
+      blockCommentDepth = 1;
+      index += 2;
+      continue;
+    }
+
+    // Ignore strings and quoted identifiers so their contents are not treated as commands.
+    if (current === "'" || current === '"' || current === "[") {
+      const closing = current === "[" ? "]" : current;
+      index += 1;
+      while (index < sql.length) {
+        if (sql[index] === closing) {
+          if (sql[index + 1] === closing) {
+            index += 2;
+            continue;
+          }
+          index += 1;
+          break;
+        }
+        index += 1;
+      }
+      continue;
+    }
+
+    if (/[A-Za-z_]/.test(current)) {
+      const start = index;
+      index += 1;
+      while (index < sql.length && /[A-Za-z0-9_$#]/.test(sql[index])) index += 1;
+      const word = sql.slice(start, index).toUpperCase();
+      if (blockedCommands.has(word)) return word;
+      continue;
+    }
+
+    index += 1;
+  }
+
+  return null;
+}
+
 function buildSafeQuery(query, maxRows) {
   const trimmed = String(query).trim().replace(/;+\s*$/, "");
   if (!trimmed) throw new Error("Query vazia.");
+
+  const blockedCommand = findBlockedSqlCommand(trimmed);
+  if (blockedCommand) {
+    throw new Error(`Comando SQL ${blockedCommand} não permitido nesta ferramenta.`);
+  }
 
   const boundedMaxRows = Math.max(1, Math.min(Number(maxRows) || 100, 1000));
   const isSelect = /^SELECT\s/i.test(trimmed);
@@ -707,7 +778,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "execute_sql_query",
-    description: "Executa uma query T-SQL no SQL Endpoint de um Lakehouse ou Warehouse do Microsoft Fabric.",
+    description: "Executa uma query T-SQL no SQL Endpoint do Fabric. DROP, DELETE e UPDATE são bloqueados; CREATE e ALTER continuam permitidos.",
     inputSchema: {
       type: "object",
       properties: {
