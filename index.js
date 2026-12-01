@@ -1077,6 +1077,15 @@ if (HTTP_MODE) {
 
         const mcpServer = createMcpServer();
         await mcpServer.connect(transport);
+      } else if (sessionId) {
+        // Sessão desconhecida (o servidor reiniciou ou a sessão expirou): a especificação do
+        // MCP manda responder 404, e aí o cliente abre uma sessão nova sozinho. Com 400, o
+        // Claude ficava preso na sessão velha até reconectar o conector à mão.
+        return res.status(404).json({
+          jsonrpc: "2.0",
+          error: { code: -32001, message: "Session not found" },
+          id: null
+        });
       } else {
         return res.status(400).json({
           jsonrpc: "2.0",
@@ -1102,8 +1111,11 @@ if (HTTP_MODE) {
     try {
       const sessionId = req.headers["mcp-session-id"];
 
-      if (!sessionId || !streamableSessions.has(sessionId)) {
+      if (!sessionId) {
         return res.status(400).json({ error: "Invalid or missing MCP session ID" });
+      }
+      if (!streamableSessions.has(sessionId)) {
+        return res.status(404).json({ error: "Session not found" });
       }
 
       const transport = streamableSessions.get(sessionId);
