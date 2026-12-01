@@ -21,6 +21,10 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    # Rede do gateway: o mcp-auth alcança o MCP como http://fabric-powerbi-mcp:8000 (rota /lake-bi).
+    networks:
+      - default
+      - mcp-gateway-net
 
   cloudflared-mcp:
     image: cloudflare/cloudflared:latest
@@ -32,3 +36,7 @@ services:
 
 volumes:
   fabric-mcp-logs:
+
+networks:
+  mcp-gateway-net:
+    external: true
